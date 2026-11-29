@@ -2,6 +2,14 @@
 {% block title %}
     Register
 {% endblock title %}
+{% block head_extras %}
+    {% if BS_TURNSTILE_ENABLED %}
+        <link rel="preconnect" href="https://challenges.cloudflare.com" />
+        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+                async
+                defer></script>
+    {% endif %}
+{% endblock head_extras %}
 {% block content %}
     <div class="container">
         <div class="row justify-content-center">
@@ -44,6 +52,9 @@
                                autocomplete="new-password"
                                required />
                     </div>
+                    {% if BS_TURNSTILE_ENABLED %}
+                        <div class="cf-turnstile mb-3" data-sitekey="{{ BS_TURNSTILE_SITE_KEY }}"></div>
+                    {% endif %}
                     <button type="submit" class="btn btn-primary">Register</button>
                 </form>
             </div>

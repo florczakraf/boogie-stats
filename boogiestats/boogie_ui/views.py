@@ -37,6 +37,7 @@ from boogiestats.boogie_ui.forms import (
     AddIdentityForm,
     EditPlayerForm,
 )
+from boogiestats.boogie_ui.turnstile import verify_turnstile
 from boogiestats.boogiestats.exceptions import Managed404Error
 
 ENTRIES_PER_PAGE = 30
@@ -666,6 +667,16 @@ class RegisterView(generic.FormView):
     form_class = AccountSetupForm
     success_url = reverse_lazy("edit")
 
+    def post(self, request, *args, **kwargs):
+        if not verify_turnstile(request):
+            messages.error(
+                request,
+                "Bot verification failed. Please try again.",
+                extra_tags="alert-danger",
+            )
+            return self.render_to_response(self.get_context_data(form=self.get_form()))
+        return super().post(request, *args, **kwargs)
+
     def form_invalid(self, form):
         form_errors_to_messages(self.request, form)
         return super().form_invalid(form)
@@ -809,50 +820,73 @@ def login_user(request):
     response_status = OK
 
     if request.POST:
-        gs_api_key = request.POST.get("gs_api_key")
-        username = request.POST.get("username")
-        password = request.POST.get("password")
-
-        if gs_api_key:
-            user = authenticate(request, gs_api_key=gs_api_key)
-            if user is not None:
-                return _login_and_redirect(request, user)
-
-            player = PlayerIdentity.get_by_gs_api_key(gs_api_key)
-            if player and player.has_full_access:
-                messages.error(
-                    request,
-                    "The provided key belongs to an account that has added a strong authentication method. "
-                    "The key now only allows you to use the APIs, not to log in.",
-                    extra_tags="alert-danger",
-                )
-            else:
-                messages.error(
-                    request,
-                    "Invalid GS API Key, please try again."
-                    " This can also mean that you don't have a BoogieStats account yet."
-                    " Please submit the first score to create an account."
-                    f""" Consult the <a href="{reverse("manual")}">User Manual</a> for more information.""",
-                    extra_tags="alert-danger",
-                )
-            response_status = UNAUTHORIZED
-        elif username is not None and password is not None:
-            user = authenticate(request, username=username, password=password)
-            if user is not None:
-                return _login_and_redirect(request, user)
-
+        if not verify_turnstile(request):
             messages.error(
                 request,
-                "Invalid username or password, please try again.",
+                "Bot verification failed. Please try again.",
                 extra_tags="alert-danger",
             )
             response_status = UNAUTHORIZED
         else:
-            messages.error(request, "Please provide your login credentials.", extra_tags="alert-danger")
+            user = _authenticate_login(request)
+            if user is not None:
+                return _login_and_redirect(request, user)
             response_status = UNAUTHORIZED
 
     next = request.GET.get("next") or request.POST.get("next")
     return render(request, template_name="boogie_ui/login.html", context={"next": next}, status=response_status)
+
+
+def _authenticate_login(request):
+    gs_api_key = request.POST.get("gs_api_key")
+    username = request.POST.get("username")
+    password = request.POST.get("password")
+
+    if gs_api_key:
+        return _authenticate_gs_api_key(request, gs_api_key)
+    if username is not None and password is not None:
+        return _authenticate_credentials(request, username, password)
+
+    messages.error(request, "Please provide your login credentials.", extra_tags="alert-danger")
+    return None
+
+
+def _authenticate_gs_api_key(request, gs_api_key):
+    user = authenticate(request, gs_api_key=gs_api_key)
+    if user is not None:
+        return user
+
+    player = PlayerIdentity.get_by_gs_api_key(gs_api_key)
+    if player and player.has_full_access:
+        messages.error(
+            request,
+            "The provided key belongs to an account that has added a strong authentication method. "
+            "The key now only allows you to use the APIs, not to log in.",
+            extra_tags="alert-danger",
+        )
+    else:
+        messages.error(
+            request,
+            "Invalid GS API Key, please try again."
+            " This can also mean that you don't have a BoogieStats account yet."
+            " Please submit the first score to create an account."
+            f""" Consult the <a href="{reverse("manual")}">User Manual</a> for more information.""",
+            extra_tags="alert-danger",
+        )
+    return None
+
+
+def _authenticate_credentials(request, username, password):
+    user = authenticate(request, username=username, password=password)
+    if user is not None:
+        return user
+
+    messages.error(
+        request,
+        "Invalid username or password, please try again.",
+        extra_tags="alert-danger",
+    )
+    return None
 
 
 def _login_and_redirect(request, user):
