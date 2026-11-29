@@ -38,13 +38,21 @@
                 <li class="nav-item text-nowrap">
                     <a class="nav-link" href="{% url "manual" %}">User Manual</a>
                 </li>
-                <li class="nav-item text-nowrap">
-                    <a class="nav-link" href="{% url "my-profile" %}">My Profile</a>
-                </li>
-                <li class="nav-item text-nowrap">
-                    <a class="nav-link" href="{% url "edit" %}">Edit Profile</a>
-                </li>
+                {% if not user.is_authenticated %}
+                    <li class="nav-item text-nowrap">
+                        <a class="nav-link" href="{% url "register" %}">Register</a>
+                    </li>
+                    <li class="nav-item text-nowrap">
+                        <a class="nav-link" href="{% url "my-profile" %}">Sign In</a>
+                    </li>
+                {% endif %}
                 {% if user.is_authenticated %}
+                    <li class="nav-item text-nowrap">
+                        <a class="nav-link" href="{% url "my-profile" %}">My Profile</a>
+                    </li>
+                    <li class="nav-item text-nowrap">
+                        <a class="nav-link" href="{% url "edit" %}">Edit Profile</a>
+                    </li>
                     <li class="nav-item text-nowrap">
                         <a class="nav-link" href="{% url "logout" %}">Logout</a>
                     </li>

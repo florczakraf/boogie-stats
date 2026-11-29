@@ -1,4 +1,5 @@
 import pytest
+from django.contrib.auth.models import User
 from django.urls import reverse
 
 from boogiestats.boogie_api.choices import (
@@ -22,6 +23,189 @@ def test_failed_login(client, player):
 
     assert response.status_code == 401
     assert "Invalid GS API Key" in response.content.decode()
+
+
+def test_full_account_cannot_log_in_with_gs_api_key(client, player):
+    player.enable_password_login("fulluser", "a-strong-password-123")
+
+    response = client.post(reverse("login"), data={"gs_api_key": "playerkey"}, follow=True)
+
+    assert response.status_code == 401
+    assert "only allows you to use the APIs, not to log in" in response.content.decode()
+    assert "_auth_user_id" not in client.session
+
+
+def test_full_account_can_log_in_with_username_and_password(client, player):
+    player.enable_password_login("fulluser", "a-strong-password-123")
+
+    response = client.post(
+        reverse("login"),
+        data={"username": "fulluser", "password": "a-strong-password-123"},
+        follow=True,
+    )
+
+    assert response.status_code == 200
+    assert "Signed-in successfully" in response.content.decode()
+    assert client.session["_auth_user_id"] == str(player.user.pk)
+
+
+def test_register_creates_a_full_account(client):
+    response = client.post(
+        reverse("register"),
+        data={"username": "newuser", "password1": "a-strong-password-123", "password2": "a-strong-password-123"},
+        follow=True,
+    )
+
+    player = Player.objects.get(user__username="newuser")
+    assert response.status_code == 200
+    assert "Account created successfully" in response.content.decode()
+    assert player.has_full_access is True
+    assert player.name == "newuser"
+    assert player.machine_tag == "NEWU"
+    assert client.session["_auth_user_id"] == str(player.user.pk)
+
+
+def test_registered_account_can_attach_a_gs_api_key(client):
+    client.post(
+        reverse("register"),
+        data={"username": "newuser", "password1": "a-strong-password-123", "password2": "a-strong-password-123"},
+    )
+    player = Player.objects.get(user__username="newuser")
+
+    response = client.post(reverse("add_identity"), data={"gs_api_key": NEW_KEY}, follow=True)
+
+    assert response.status_code == 200
+    assert "GrooveStats API key attached to your profile." in response.content.decode()
+    assert PlayerIdentity.get_by_gs_api_key(NEW_KEY) == player
+
+
+def test_register_rejects_duplicate_username(client):
+    User.objects.create_user(username="takenuser", password="a-strong-password-123")
+
+    response = client.post(
+        reverse("register"),
+        data={"username": "TakenUser", "password1": "a-strong-password-123", "password2": "a-strong-password-123"},
+    )
+
+    assert response.status_code == 200
+    assert "already exists" in response.content.decode()
+    assert not Player.objects.filter(user__username="TakenUser").exists()
+
+
+def test_register_rejects_password_shorter_than_12_characters(client):
+    response = client.post(
+        reverse("register"),
+        data={"username": "newuser", "password1": "short-pass1", "password2": "short-pass1"},
+    )
+
+    assert response.status_code == 200
+    assert "password is too short" in response.content.decode()
+    assert not Player.objects.filter(user__username="newuser").exists()
+
+
+def test_register_rejects_mismatching_passwords(client):
+    response = client.post(
+        reverse("register"),
+        data={"username": "newuser", "password1": "a-strong-password-123", "password2": "a-strong-password-321"},
+    )
+
+    assert response.status_code == 200
+    assert "The two password fields didn’t match" in response.content.decode()
+    assert not Player.objects.filter(user__username="newuser").exists()
+
+
+def test_create_account_rejects_mismatching_passwords(client, player):
+    client.force_login(player.user)
+
+    response = client.post(
+        reverse("create_account"),
+        data={
+            "username": "playeraccount",
+            "password1": "a-strong-password-123",
+            "password2": "a-strong-password-312",
+        },
+        follow=True,
+    )
+
+    player.refresh_from_db()
+    assert response.status_code == 200
+    assert "two password fields didn’t match" in response.content.decode()
+    assert player.has_full_access is False
+    assert not player.user.check_password("a-strong-password-123")
+    assert not player.user.check_password("a-strong-password-312")
+
+
+def test_create_account_makes_the_player_full_and_preserves_the_session(client, player):
+    client.force_login(player.user)
+
+    response = client.post(
+        reverse("create_account"),
+        data={
+            "username": "playeraccount",
+            "password1": "a-strong-password-123",
+            "password2": "a-strong-password-123",
+        },
+        follow=True,
+    )
+
+    player.refresh_from_db()
+    assert response.status_code == 200
+    assert "Account created successfully" in response.content.decode()
+    assert player.has_full_access is True
+    assert player.user.username == "playeraccount"
+    assert player.user.check_password("a-strong-password-123")
+    assert client.session["_auth_user_id"] == str(player.user.pk)
+    assert client.get(reverse("edit")).status_code == 200
+
+
+def test_create_account_rejects_duplicate_username(client, player):
+    client.force_login(player.user)
+    User.objects.create_user(username="takenuser", password="a-strong-password-123")
+
+    response = client.post(
+        reverse("create_account"),
+        data={
+            "username": "TakenUser",
+            "password1": "a-strong-password-123",
+            "password2": "a-strong-password-123",
+        },
+        follow=True,
+    )
+
+    player.refresh_from_db()
+    assert response.status_code == 200
+    assert "already exists" in response.content.decode()
+    assert player.has_full_access is False
+
+
+def test_create_account_rejects_invalid_password(client, player):
+    client.force_login(player.user)
+
+    response = client.post(
+        reverse("create_account"),
+        data={"username": "playeraccount", "password1": "123", "password2": "123"},
+        follow=True,
+    )
+
+    player.refresh_from_db()
+    assert response.status_code == 200
+    assert "password is too short" in response.content.decode()
+    assert "password is too common" in response.content.decode()
+    assert "password is entirely numeric" in response.content.decode()
+    assert player.has_full_access is False
+
+
+def test_full_account_can_remove_its_last_gs_api_key(client, player):
+    player.enable_password_login("fulluser", "a-strong-password-123")
+    client.force_login(player.user)
+    identity = player.identities.get()
+
+    response = client.post(reverse("remove_identity", kwargs={"identity_id": identity.id}), follow=True)
+
+    assert response.status_code == 200
+    assert "GrooveStats API key removed from your profile." in response.content.decode()
+    assert player.identities.count() == 0
+    assert player.has_full_access is True
 
 
 NEW_KEY = "newkeynewkeynewkeynewkeynewkeyne"

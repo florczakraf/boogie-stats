@@ -15,6 +15,10 @@ class GSIntegration(models.IntegerChoices):
 class IdentityProvider(models.TextChoices):
     GS_API_KEY = "gs_api_key", "GrooveStats API key"
 
+    @property
+    def grants_full_access(self) -> bool:
+        return self != IdentityProvider.GS_API_KEY
+
 
 class GSStatus(models.IntegerChoices):
     OK = 1, "OK"
