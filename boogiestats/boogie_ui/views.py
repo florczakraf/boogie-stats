@@ -9,6 +9,8 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import Lower
 from django.http import HttpResponseRedirect
@@ -22,14 +24,15 @@ from formset.views import FormViewMixin, IncompleteSelectResponseMixin
 from redis import ResponseError
 from redis.commands.search.query import Query
 
-from boogiestats.boogie_api.models import GSStatus, Player, Score, Song
+from boogiestats.boogie_api.choices import IdentityProvider
+from boogiestats.boogie_api.models import GSStatus, Player, PlayerIdentity, Score, Song
 from boogiestats.boogie_api.utils import (
     get_chart_info,
     get_pack_info,
     get_redis,
     set_sentry_user,
 )
-from boogiestats.boogie_ui.forms import EditPlayerForm
+from boogiestats.boogie_ui.forms import AddIdentityForm, EditPlayerForm
 from boogiestats.boogiestats.exceptions import Managed404Error
 
 ENTRIES_PER_PAGE = 30
@@ -638,8 +641,69 @@ class EditPlayerView(
     def get_object(self, **kwargs):
         return self.request.user.player
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["identities"] = self.request.user.player.identities.order_by("created_at")
+        return context
+
     def get_success_url(self):
         return reverse("edit")
+
+
+@require_POST
+@login_required(login_url="/login/")
+def add_identity(request):
+    form = AddIdentityForm(request.POST)
+
+    if not form.is_valid():
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error, extra_tags="alert-danger")
+        return redirect("edit")
+
+    gs_api_key = form.cleaned_data["gs_api_key"]
+    external_id = Player.gs_api_key_to_bs_api_key(gs_api_key)
+    myself: Player = request.user.player
+
+    if myself.identities.filter(provider=IdentityProvider.GS_API_KEY, external_id=external_id).exists():
+        messages.warning(
+            request,
+            "This GrooveStats API key is already attached to your profile.",
+            extra_tags="alert-warning",
+        )
+        return redirect("edit")
+
+    try:
+        myself.identities.create(provider=IdentityProvider.GS_API_KEY, external_id=external_id)
+    except (IntegrityError, ValidationError):
+        messages.error(
+            request,
+            "This GrooveStats API key is already used by another profile.",
+            extra_tags="alert-danger",
+        )
+        return redirect("edit")
+
+    messages.success(request, "GrooveStats API key attached to your profile.", extra_tags="alert-success")
+    return redirect("edit")
+
+
+@require_POST
+@login_required(login_url="/login/")
+def remove_identity(request, identity_id):
+    myself: Player = request.user.player
+    identity = get_object_or_404(PlayerIdentity, id=identity_id, player=myself)
+
+    if myself.identities.count() == 1:
+        messages.error(
+            request,
+            "You can't remove your last GrooveStats API key - add a new one first, otherwise you'd be locked out.",
+            extra_tags="alert-danger",
+        )
+        return redirect("edit")
+
+    identity.delete()
+    messages.success(request, "GrooveStats API key removed from your profile.", extra_tags="alert-success")
+    return redirect("edit")
 
 
 class MyProfileView(LoginRequiredMixin, generic.RedirectView):
@@ -752,7 +816,7 @@ def user_manual(request):
         "Will you support <code>Stats.xml</code> or <code>simply.training</code> jsons?": "Not in the current form. They don't use the unique song identifiers, therefore BoogieStats is not going to try and match songs by their paths, which has already been proven by GrooveStats to be a tedious, troublesome and ambiguous.",
         "Do events held by GrooveStats and the related leaderboards work with BoogieStats?": """ITL and SRPG as well as their custom leaderboards are supported. As for the other events, it's probably a matter of a little time if they introduce a custom API.""",
         "Will it work in a public arcade with a USB Profile?": """Yes, as long as the machine is set up to use BoogieStats. If you run a public machine, please let your players know that their GrooveStats API key would be exposed to a 3rd-party proxy.""",
-        "I generated a new API Key, now what?": f"""Don't panic and please don't send any scores before updating your BoogieStats profile. Use your <b>old</b> Api Key to log in to <a href="{reverse("edit")}">Edit Profile</a> page and paste the <b>new</b> key into <code>New GrooveStats API key</code> field and click <code>Update</code>. You can now send scores using the new API Key.""",
+        "I generated a new API Key, now what?": f"""Don't panic and please don't send any scores before updating your BoogieStats profile. Use your <b>old</b> Api Key to log in to <a href="{reverse("edit")}">Edit Profile</a> page and add the <b>new</b> key in the <code>GrooveStats API Keys</code> section. You can now send scores using the new API Key, and remove the old one once you no longer need it.""",
         "I already sent a score with a new API Key and there are two profiles on the site, now what?": """Currently there's no way to merge profiles, but it's <a href="https://github.com/florczakraf/boogie-stats/issues/84">planned for the future</a>. Please keep your old API Key saved somewhere so that you can claim your profile and scores later in the future.""",
         "How can I support the development of the project?": """If you spot a bug or would like to request a new functionality, please <a href="https://github.com/florczakraf/boogie-stats/issues" target="_blank">create an issue on project's GitHub page.</a> Source code contributions are also welcome, please create an issue before submitting a Pull Request so we can talk about it first.""",
     }
