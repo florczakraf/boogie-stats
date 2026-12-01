@@ -221,3 +221,15 @@ class PlayerManager(models.Manager):
             )
 
             return player
+
+    def create_full_account(self, username, password, name=None, machine_tag=None):
+        name = name or username[: self.model._meta.get_field("name").max_length]
+        machine_tag = machine_tag or username[:4].upper()
+
+        with transaction.atomic():
+            user = User.objects.create_user(username=username, password=password)
+            player = self.model(user=user, machine_tag=machine_tag, name=name)
+            player.save()
+
+        player.refresh_from_db()
+        return player

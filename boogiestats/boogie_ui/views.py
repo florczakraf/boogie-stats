@@ -6,7 +6,7 @@ from http.client import OK, UNAUTHORIZED
 import sentry_sdk
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
@@ -16,7 +16,7 @@ from django.db.models.functions import Lower
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.response import TemplateResponse
-from django.urls import reverse
+from django.urls import reverse, reverse_lazy
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import generic
 from django.views.decorators.http import require_POST
@@ -32,7 +32,11 @@ from boogiestats.boogie_api.utils import (
     get_redis,
     set_sentry_user,
 )
-from boogiestats.boogie_ui.forms import AddIdentityForm, EditPlayerForm
+from boogiestats.boogie_ui.forms import (
+    AccountSetupForm,
+    AddIdentityForm,
+    EditPlayerForm,
+)
 from boogiestats.boogiestats.exceptions import Managed404Error
 
 ENTRIES_PER_PAGE = 30
@@ -59,6 +63,12 @@ CUSTOM_SOCIAL_LINKS = {
 
 def diff_sort_key(x):
     return STEPS_TYPE_ORDER[x["steps_type"]], int(x["diff_number"]), DIFF_ORDER[x["diff"]]
+
+
+def form_errors_to_messages(request, form):
+    for errors in form.errors.values():
+        for error in errors:
+            messages.error(request, error, extra_tags="alert-danger")
 
 
 class RequireAuthForPaginationMixin:
@@ -643,11 +653,64 @@ class EditPlayerView(
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["player"] = self.request.user.player
         context["identities"] = self.request.user.player.identities.order_by("created_at")
         return context
 
     def get_success_url(self):
         return reverse("edit")
+
+
+class RegisterView(generic.FormView):
+    template_name = "boogie_ui/register.html"
+    form_class = AccountSetupForm
+    success_url = reverse_lazy("edit")
+
+    def form_invalid(self, form):
+        form_errors_to_messages(self.request, form)
+        return super().form_invalid(form)
+
+    def form_valid(self, form):
+        Player.objects.create_full_account(
+            username=form.cleaned_data["username"],
+            password=form.cleaned_data["password1"],
+        )
+        user = authenticate(
+            self.request,
+            username=form.cleaned_data["username"],
+            password=form.cleaned_data["password1"],
+        )
+        login(self.request, user)
+        messages.success(
+            self.request,
+            "Account created successfully. You can now add a GrooveStats API key to submit scores.",
+            extra_tags="alert-success",
+        )
+        return super().form_valid(form)
+
+
+@require_POST
+@login_required(login_url="/login/")
+def create_account(request):
+    player: Player = request.user.player
+    if player.has_full_access:
+        messages.error(request, "This account already has a username and password.", extra_tags="alert-danger")
+        return redirect("edit")
+
+    form = AccountSetupForm(request.POST, user=request.user)
+    if not form.is_valid():
+        form_errors_to_messages(request, form)
+        return redirect("edit")
+
+    player.enable_password_login(form.cleaned_data["username"], form.cleaned_data["password1"])
+    update_session_auth_hash(request, player.user)
+    messages.success(
+        request,
+        "Account created successfully. Your GrooveStats API keys can still submit scores, "
+        "but they can no longer be used to log in.",
+        extra_tags="alert-success",
+    )
+    return redirect("edit")
 
 
 @require_POST
@@ -656,9 +719,7 @@ def add_identity(request):
     form = AddIdentityForm(request.POST)
 
     if not form.is_valid():
-        for errors in form.errors.values():
-            for error in errors:
-                messages.error(request, error, extra_tags="alert-danger")
+        form_errors_to_messages(request, form)
         return redirect("edit")
 
     gs_api_key = form.cleaned_data["gs_api_key"]
@@ -693,7 +754,7 @@ def remove_identity(request, identity_id):
     myself: Player = request.user.player
     identity = get_object_or_404(PlayerIdentity, id=identity_id, player=myself)
 
-    if myself.identities.count() == 1:
+    if not myself.has_full_access and myself.identities.count() == 1:
         messages.error(
             request,
             "You can't remove your last GrooveStats API key - add a new one first, otherwise you'd be locked out.",
@@ -748,31 +809,61 @@ def login_user(request):
     response_status = OK
 
     if request.POST:
-        gs_api_key = request.POST["gs_api_key"]
+        gs_api_key = request.POST.get("gs_api_key")
+        username = request.POST.get("username")
+        password = request.POST.get("password")
 
-        user = authenticate(request, gs_api_key=gs_api_key)
-        if user is not None:
-            login(request, user)
-            messages.success(request, "Signed-in successfully.", extra_tags="alert-success")
-            next = "/"
-            candidate = request.POST.get("next")
-            if candidate and url_has_allowed_host_and_scheme(candidate, allowed_hosts=None):
-                next = candidate
+        if gs_api_key:
+            user = authenticate(request, gs_api_key=gs_api_key)
+            if user is not None:
+                return _login_and_redirect(request, user)
 
-            return HttpResponseRedirect(next)
-        else:
+            player = PlayerIdentity.get_by_gs_api_key(gs_api_key)
+            if player and player.has_full_access:
+                messages.error(
+                    request,
+                    "The provided key belongs to an account that has added a strong authentication method. "
+                    "The key now only allows you to use the APIs, not to log in.",
+                    extra_tags="alert-danger",
+                )
+            else:
+                messages.error(
+                    request,
+                    "Invalid GS API Key, please try again."
+                    " This can also mean that you don't have a BoogieStats account yet."
+                    " Please submit the first score to create an account."
+                    f""" Consult the <a href="{reverse("manual")}">User Manual</a> for more information.""",
+                    extra_tags="alert-danger",
+                )
+            response_status = UNAUTHORIZED
+        elif username is not None and password is not None:
+            user = authenticate(request, username=username, password=password)
+            if user is not None:
+                return _login_and_redirect(request, user)
+
             messages.error(
                 request,
-                "Invalid GS API Key, please try again."
-                " This can also mean that you don't have a BoogieStats account yet."
-                " Please submit the first score to create an account."
-                f""" Consult the <a href="{reverse("manual")}">User Manual</a> for more information.""",
+                "Invalid username or password, please try again.",
                 extra_tags="alert-danger",
             )
+            response_status = UNAUTHORIZED
+        else:
+            messages.error(request, "Please provide your login credentials.", extra_tags="alert-danger")
             response_status = UNAUTHORIZED
 
     next = request.GET.get("next") or request.POST.get("next")
     return render(request, template_name="boogie_ui/login.html", context={"next": next}, status=response_status)
+
+
+def _login_and_redirect(request, user):
+    login(request, user)
+    messages.success(request, "Signed-in successfully.", extra_tags="alert-success")
+    next = "/"
+    candidate = request.POST.get("next")
+    if candidate and url_has_allowed_host_and_scheme(candidate, allowed_hosts=None):
+        next = candidate
+
+    return HttpResponseRedirect(next)
 
 
 def logout_user(request):

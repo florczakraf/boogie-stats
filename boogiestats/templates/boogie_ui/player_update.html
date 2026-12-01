@@ -21,6 +21,49 @@
                 df-click="disable -> submit -> proceed"
                 class="btn btn-primary">Submit</button>
         </django-formset>
+        <h3 class="mt-4">Account</h3>
+        {% if player.has_full_access %}
+            <p>
+                Signed in as <strong>{{ request.user.username }}</strong>.
+            </p>
+        {% else %}
+            <p class="text-muted">
+                Create a username and password to log in without a GrooveStats API key. Your API keys will
+                still submit scores, but they will no longer work as a login method.
+            </p>
+            <form method="post" action="{% url 'create_account' %}">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label" for="username">Username</label>
+                    <input class="form-control"
+                           type="text"
+                           id="username"
+                           name="username"
+                           maxlength="150"
+                           autocomplete="username"
+                           required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="password1">Password</label>
+                    <input class="form-control"
+                           type="password"
+                           id="password1"
+                           name="password1"
+                           autocomplete="new-password"
+                           required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label" for="password2">Password confirmation</label>
+                    <input class="form-control"
+                           type="password"
+                           id="password2"
+                           name="password2"
+                           autocomplete="new-password"
+                           required />
+                </div>
+                <button type="submit" class="btn btn-primary">Create BoogieStats account</button>
+            </form>
+        {% endif %}
         <h3 class="mt-4">GrooveStats API Keys</h3>
         <p class="text-muted">
             These GrooveStats API keys can submit scores to your profile. You can attach multiple keys

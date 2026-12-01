@@ -154,6 +154,66 @@ class TestReadPathsGoThroughIdentities:
         assert Score.objects.get().player == player
 
 
+class TestFullAccess:
+    def test_limited_player_does_not_have_full_access(self, player):
+        assert player.has_full_access is False
+
+    def test_setting_password_makes_player_full(self, player):
+        player.enable_password_login("fulluser", "a-strong-password-123")
+
+        assert player.has_full_access is True
+        assert player.user.username == "fulluser"
+        assert player.user.check_password("a-strong-password-123")
+
+    def test_non_gs_identity_makes_player_full(self, player):
+        PlayerIdentity.objects.bulk_create(
+            [PlayerIdentity(player=player, provider="discord", external_id="external-id")]
+        )
+
+        assert player.has_full_access is True
+
+
+class TestCreateFullAccount:
+    def test_creates_an_empty_full_account_with_defaults(self):
+        player = Player.objects.create_full_account("SomeUser", "a-strong-password-123")
+
+        assert player.has_full_access is True
+        assert player.name == "SomeUser"
+        assert player.machine_tag == "SOME"
+        assert player.user.username == "SomeUser"
+        assert player.user.check_password("a-strong-password-123")
+        assert player.identities.count() == 0
+
+
+class TestAuthenticationForFullAccounts:
+    def test_gs_api_key_cannot_log_in_a_full_account(self, player):
+        player.enable_password_login("fulluser", "a-strong-password-123")
+
+        assert authenticate(request=None, gs_api_key="playerkey") is None
+        assert PlayerIdentity.get_by_gs_api_key("playerkey") == player
+
+    def test_username_and_password_can_log_in_a_full_account(self, player):
+        player.enable_password_login("fulluser", "a-strong-password-123")
+
+        assert authenticate(request=None, username="fulluser", password="a-strong-password-123") == player.user
+
+    def test_full_account_can_still_submit_scores_with_its_gs_key(self, client, player):
+        player.enable_password_login("fulluser", "a-strong-password-123")
+        player.gs_integration = GSIntegration.SKIP
+        player.save()
+
+        response = client.post(
+            "/score-submit.php?chartHashP1=0123456789ABCDEF&maxLeaderboardResults=3",
+            data={"player1": {"score": 5000, "comment": "foo", "rate": 100}},
+            content_type="application/json",
+            HTTP_x_api_key_player_1="playerkey",
+        )
+
+        assert response.status_code == 200
+        assert Score.objects.count() == 1
+        assert Score.objects.first().player == player
+
+
 class TestDataMigration:
     @pytest.fixture
     def stub_apps(self, player):

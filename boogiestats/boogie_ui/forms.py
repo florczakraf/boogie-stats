@@ -1,4 +1,7 @@
 from django import forms
+from django.contrib.auth.forms import BaseUserCreationForm
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from formset.forms import FormMixin
 from formset.renderers.bootstrap import FormRenderer
 from formset.widgets import DualSelector
@@ -58,3 +61,20 @@ class AddIdentityForm(forms.Form):
         help_text="First 32 characters of the GrooveStats API key you want to attach to your profile.",
         label="GrooveStats API key",
     )
+
+
+class AccountSetupForm(BaseUserCreationForm):
+    def __init__(self, *args, user=None, **kwargs):
+        if user is not None:
+            kwargs["instance"] = user
+        super().__init__(*args, **kwargs)
+
+    def clean_username(self):
+        username = self.cleaned_data.get("username")
+        if username:
+            users = User.objects.filter(username__iexact=username)
+            if self.instance.pk:
+                users = users.exclude(pk=self.instance.pk)
+            if users.exists():
+                raise ValidationError("A user with that username already exists.")
+        return username

@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinLengthValidator, RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count, Q
 from django.db.models.signals import m2m_changed
 from django.utils.functional import cached_property
@@ -285,6 +285,23 @@ class Player(models.Model):
 
     def __str__(self):
         return f"{self.id} - {self.name} ({self.machine_tag})"
+
+    @property
+    def has_full_access(self) -> bool:
+        if self.user_id is not None and self.user.has_usable_password():
+            return True
+
+        limited_providers = [provider for provider in IdentityProvider if not provider.grants_full_access]
+        return self.identities.exclude(provider__in=limited_providers).exists()
+
+    def enable_password_login(self, username, password):
+        with transaction.atomic():
+            self.user.username = username
+            self.user.set_password(password)
+            self.user.full_clean()
+            self.user.save()
+
+        return self
 
     @staticmethod
     def get_or_404(*args, **kwargs):

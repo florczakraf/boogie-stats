@@ -1,0 +1,52 @@
+{% extends "boogie_ui/root.html" %}
+{% block title %}
+    Register
+{% endblock title %}
+{% block content %}
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-lg-6 col-xl-5">
+                <h2>Register</h2>
+                <p class="text-muted">
+                    Create a BoogieStats account to log in with a username and password. You can add GrooveStats API
+                    key for score submission after registration.
+                </p>
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="mb-3">
+                        <label class="form-label" for="{{ form.username.id_for_label }}">Username</label>
+                        <input class="form-control"
+                               type="text"
+                               id="{{ form.username.id_for_label }}"
+                               name="{{ form.username.html_name }}"
+                               value="{{ form.username.value|default:'' }}"
+                               maxlength="150"
+                               autocomplete="username"
+                               required />
+                        {% if form.username.help_text %}<div class="form-text">{{ form.username.help_text }}</div>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="{{ form.password1.id_for_label }}">Password</label>
+                        <input class="form-control"
+                               type="password"
+                               id="{{ form.password1.id_for_label }}"
+                               name="{{ form.password1.html_name }}"
+                               autocomplete="new-password"
+                               required />
+                        {% if form.password1.help_text %}<div class="form-text">{{ form.password1.help_text|safe }}</div>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="{{ form.password2.id_for_label }}">Password confirmation</label>
+                        <input class="form-control"
+                               type="password"
+                               id="{{ form.password2.id_for_label }}"
+                               name="{{ form.password2.html_name }}"
+                               autocomplete="new-password"
+                               required />
+                    </div>
+                    <button type="submit" class="btn btn-primary">Register</button>
+                </form>
+            </div>
+        </div>
+    </div>
+{% endblock content %}
