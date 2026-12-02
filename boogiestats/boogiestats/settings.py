@@ -78,6 +78,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "boogiestats.boogie_ui.context_processors.logo",
                 "boogiestats.boogie_ui.context_processors.search",
+                "boogiestats.boogie_ui.context_processors.turnstile",
             ],
             "builtins": [
                 "django.templatetags.l10n",
@@ -193,3 +194,10 @@ BS_SCORE_CREATION_RETRY_STRATEGY: wait_base = wait_exponential_jitter(initial=0.
 # Limit the number of pages available to logged-out users to prevent automatic scrappers from abusing the service.
 # Set to `None` to disable the limit.
 BS_PAGES_FOR_ANONYMOUS: int | None = 3
+
+# Cloudflare Turnstile protection for registration and login.
+# Both keys must be set to enable it; when either is `None`/empty, no widget is rendered and no token is verified.
+BS_TURNSTILE_SITE_KEY: Optional[str] = None
+BS_TURNSTILE_SECRET_KEY: Optional[str] = None
+BS_TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+BS_TURNSTILE_TIMEOUT: float = 5.0
